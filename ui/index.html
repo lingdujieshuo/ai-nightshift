@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 夜班 NightShift</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="logo.png" alt="" />
+        <div>
+          <div class="brand-name">AI 夜班</div>
+          <div class="brand-sub">NightShift</div>
+        </div>
+      </div>
+      <nav>
+        <button class="nav active" data-view="queue"><span>☰</span>任务队列</button>
+        <button class="nav" data-view="reports"><span>✦</span>战报</button>
+        <button class="nav" data-view="settings"><span>⚙</span>设置</button>
+      </nav>
+      <div class="side-status" id="sideStatus"></div>
+    </aside>
+
+    <main>
+      <!-- 任务队列 -->
+      <section class="view active" id="view-queue">
+        <div class="hero">
+          <div class="hero-left">
+            <div class="state-line">
+              <span class="dot" id="stateDot"></span>
+              <span id="stateText">加载中…</span>
+            </div>
+            <div class="state-sub" id="stateSub"></div>
+            <div class="chips" id="cooldowns"></div>
+          </div>
+          <div class="hero-actions">
+            <button class="btn ghost" id="btnToggle">暂停调度</button>
+            <button class="btn amber" id="btnRunNow" title="忽略夜间时段，马上开始跑队列">⚡ 立即开跑</button>
+            <button class="btn primary" id="btnAdd">＋ 新建任务</button>
+          </div>
+        </div>
+
+        <div class="stats" id="stats"></div>
+
+        <div class="list-head">
+          <div class="filters" id="filters">
+            <button class="filter active" data-f="all">全部</button>
+            <button class="filter" data-f="active">进行中</button>
+            <button class="filter" data-f="done">已完成</button>
+            <button class="filter" data-f="failed">失败</button>
+          </div>
+          <button class="link" id="btnClearFinished">清除已结束的任务</button>
+        </div>
+        <div class="tasks" id="tasks"></div>
+      </section>
+
+      <!-- 战报 -->
+      <section class="view" id="view-reports">
+        <div class="page-head">
+          <div>
+            <h1>战报</h1>
+            <p class="muted">每天在设定时间自动生成并推送。也可以随时生成一份即时战报。</p>
+          </div>
+          <button class="btn primary" id="btnReportNow">生成即时战报</button>
+        </div>
+        <div id="reports" class="reports"></div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="view" id="view-settings">
+        <div class="page-head">
+          <div>
+            <h1>设置</h1>
+            <p class="muted">修改后点右上角保存。</p>
+          </div>
+          <button class="btn primary" id="btnSave">保存设置</button>
+        </div>
+
+        <div class="card">
+          <h2>运行时段</h2>
+          <label class="row switch-row">
+            <input type="checkbox" id="s_night_only" />
+            <span>只在夜间时段跑任务（白天留给你自己用额度）</span>
+          </label>
+          <div class="grid3">
+            <label>开始<input type="time" id="s_night_start" /></label>
+            <label>结束<input type="time" id="s_night_end" /></label>
+            <label>每日战报时间<input type="time" id="s_report_time" /></label>
+          </div>
+          <label class="row switch-row">
+            <input type="checkbox" id="s_keep_awake" />
+            <span>有任务时阻止电脑睡眠（笔记本请插电，合盖可能仍会睡眠）</span>
+          </label>
+          <label class="row switch-row">
+            <input type="checkbox" id="s_autostart" />
+            <span>开机自动启动（最小化到托盘）</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>AI 工具</h2>
+          <p class="muted">填写命令名或完整路径。点“检测”确认能找到。任务内容通过标准输入传给工具。</p>
+          <div id="agentRows"></div>
+          <label>自定义命令模板（任务内容从标准输入传入）
+            <input type="text" id="s_custom_command" placeholder="例如：aider --yes --message-file -" />
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>权限模式</h2>
+          <label class="radio">
+            <input type="radio" name="perm" value="safe" />
+            <div><b>安全模式（推荐）</b><span class="muted">只允许改文件。Claude 用 acceptEdits，Codex 用 --full-auto（沙箱），Gemini 用 auto_edit。</span></div>
+          </label>
+          <label class="radio">
+            <input type="radio" name="perm" value="full" />
+            <div><b>完全放开</b><span class="muted danger-text">跳过所有确认，AI 可以执行任意命令。只建议配合 worktree 隔离、在你信任的项目里用。</span></div>
+          </label>
+          <label class="row switch-row">
+            <input type="checkbox" id="s_default_worktree" />
+            <span>新建任务默认在独立分支（git worktree）里执行，不碰你的工作区</span>
+          </label>
+          <div class="grid3">
+            <label>识别不出重置时间时等待（分钟）<input type="number" min="1" id="s_fallback_wait_minutes" /></label>
+            <label>重置后多等（分钟）<input type="number" min="0" id="s_resume_grace_minutes" /></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>推送通知</h2>
+          <p class="muted">填哪个就推哪个，可以同时开多个。</p>
+          <div class="grid2">
+            <label>Telegram Bot Token<input type="text" id="n_telegram_token" placeholder="123456:ABC..." /></label>
+            <label>Telegram Chat ID<input type="text" id="n_telegram_chat_id" /></label>
+            <label>Bark 地址（iPhone）<input type="text" id="n_bark_url" placeholder="https://api.day.app/你的Key" /></label>
+            <label>Server酱 SendKey（微信）<input type="text" id="n_serverchan_key" placeholder="SCT... 或 sctp..." /></label>
+            <label>ntfy 地址<input type="text" id="n_ntfy_url" placeholder="https://ntfy.sh/你的主题" /></label>
+            <label>Webhook 类型
+              <select id="n_webhook_kind">
+                <option value="generic">通用 JSON</option>
+                <option value="wecom">企业微信机器人</option>
+                <option value="feishu">飞书机器人</option>
+                <option value="dingtalk">钉钉机器人</option>
+              </select>
+            </label>
+          </div>
+          <label>Webhook 地址<input type="text" id="n_webhook_url" /></label>
+          <label class="row switch-row"><input type="checkbox" id="n_on_each_task" /><span>每个任务结束都推送</span></label>
+          <label class="row switch-row"><input type="checkbox" id="n_on_limit" /><span>撞到额度上限时推送</span></label>
+          <div class="row gap">
+            <button class="btn ghost" id="btnTestNotify">发送测试通知（先保存）</button>
+            <span id="notifyResult" class="muted"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>数据</h2>
+          <p class="muted">任务、日志、worktree 都保存在应用数据目录。</p>
+          <button class="btn ghost" id="btnDataDir">打开数据目录</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- 日志抽屉 -->
+    <aside class="drawer" id="drawer">
+      <div class="drawer-head">
+        <div>
+          <div class="drawer-title" id="drawerTitle"></div>
+          <div class="muted small" id="drawerSub"></div>
+        </div>
+        <div class="row gap">
+          <label class="small row"><input type="checkbox" id="autoScroll" checked /> 自动滚动</label>
+          <button class="icon-btn" id="drawerClose">✕</button>
+        </div>
+      </div>
+      <pre class="log" id="logBox"></pre>
+    </aside>
+  </div>
+
+  <!-- 新建/编辑任务 -->
+  <div class="modal" id="taskModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div class="tabs">
+          <button class="tab active" data-tab="single" id="tabSingle">单个任务</button>
+          <button class="tab" data-tab="batch" id="tabBatch">批量添加</button>
+        </div>
+        <button class="icon-btn" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="singleFields">
+          <label>标题（可不填，自动取任务第一行）<input type="text" id="f_title" /></label>
+          <label>任务内容（尽量写清楚目标和验收标准）
+            <textarea id="f_prompt" rows="8" placeholder="例如：给设置页加一个深色模式开关，跟随系统主题，写好单元测试并保证 npm test 全部通过。"></textarea>
+          </label>
+        </div>
+        <div id="batchFields" hidden>
+          <label>每行一个任务
+            <textarea id="f_batch" rows="10" placeholder="调研 SQLite WAL 模式的优缺点，写成 notes/wal.md&#10;把 README 翻译成英文，保存为 README.en.md&#10;给 utils 目录补齐单元测试"></textarea>
+          </label>
+        </div>
+        <div class="grid3">
+          <label>AI 工具
+            <select id="f_agent">
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex CLI</option>
+              <option value="gemini">Gemini CLI</option>
+              <option value="custom">自定义命令</option>
+            </select>
+          </label>
+          <label>模型（可不填）<input type="text" id="f_model" placeholder="如 opus / gpt-5-codex" /></label>
+          <label>优先级（越大越先）<input type="number" id="f_priority" value="0" /></label>
+        </div>
+        <label>项目目录（不填则在独立临时目录执行，适合纯调研/写作）
+          <div class="row gap">
+            <input type="text" id="f_workdir" placeholder="D:\Projects\my-app" />
+            <button class="btn ghost" id="btnPickDir" type="button">选择…</button>
+          </div>
+        </label>
+        <div class="hint" id="gitHint"></div>
+        <label class="row switch-row"><input type="checkbox" id="f_worktree" /><span>在独立分支（git worktree）里执行，早上 review 再合并</span></label>
+        <div class="grid3">
+          <label>单次超时（分钟）<input type="number" min="1" id="f_timeout" value="180" /></label>
+          <label>出错重试次数<input type="number" min="0" id="f_retries" value="2" /></label>
+        </div>
+        <p class="muted small">额度用完不算失败：会自动等到重置后接着跑，直到完成。</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" id="btnSubmitTask">加入队列</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

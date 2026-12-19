@@ -109,6 +109,12 @@ pub struct Task {
     /// 是否有文件改动被提交到分支
     #[serde(default)]
     pub changed_files: u32,
+    /// 接管的外部会话（例如 Codex 桌面版里额度中断的对话），第一次运行就用原会话续跑
+    #[serde(default)]
+    pub external: bool,
+    /// 会话被其他程序（如 Codex 桌面版）占用而推迟的次数
+    #[serde(default)]
+    pub busy_hits: u32,
 }
 
 fn default_max_retries() -> u32 {
@@ -221,6 +227,7 @@ impl Default for NotifyConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub agents: HashMap<AgentKind, AgentConfig>,
     /// 自定义命令模板，任务内容通过标准输入传入，例如：aider --yes --message-file -
@@ -243,6 +250,12 @@ pub struct Settings {
     /// 新建任务默认用 worktree 隔离
     pub default_worktree: bool,
     pub notify: NotifyConfig,
+    /// 自动接管 Codex（桌面版/命令行/插件）里因额度用完而中断的会话
+    pub codex_watch: bool,
+    /// 只接管最近多少小时内中断的会话
+    pub codex_watch_hours: i64,
+    /// Codex 数据目录，留空 = 自动（CODEX_HOME 或 ~/.codex）
+    pub codex_home: String,
 }
 
 impl Default for Settings {
@@ -277,6 +290,9 @@ impl Default for Settings {
             resume_grace_minutes: 2,
             default_worktree: true,
             notify: NotifyConfig::default(),
+            codex_watch: true,
+            codex_watch_hours: 12,
+            codex_home: String::new(),
         }
     }
 }
@@ -320,6 +336,9 @@ pub struct AppState {
     /// “立即运行”：忽略夜间时段直到队列清空
     #[serde(default)]
     pub run_now: bool,
+    /// 已经处理过的 Codex 额度中断：会话 ID -> 中断时间（避免重复接管）
+    #[serde(default)]
+    pub codex_handled: HashMap<String, String>,
 }
 
 fn yes() -> bool {

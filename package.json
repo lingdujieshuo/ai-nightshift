@@ -1,7 +1,7 @@
 {
   "name": "ai-nightshift",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI 夜班 NightShift —— 睡觉时让 AI 继续干活",
   "license": "MIT",
   "scripts": {

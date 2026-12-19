@@ -46,7 +46,7 @@ static DURATION_PART: Lazy<Regex> = Lazy::new(|| {
 });
 
 static MONTH_DAY: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)resets?\s+(?:on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+\-]+)*)\))?").unwrap()
+    Regex::new(r"(?i)(?:resets?|try again(?:\s+(?:at|after|on))?|available(?:\s+again)?(?:\s+(?:at|after|on))?)\s+(?:on\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+\-]+)*)\))?").unwrap()
 });
 
 static CLOCK: Lazy<Regex> = Lazy::new(|| {
@@ -299,6 +299,12 @@ mod tests {
     fn codex_try_again_at() {
         let info = detect_limit("You've hit your usage limit ... or try again at 11:45 PM.", now()).unwrap();
         assert_eq!(info.reset_at.unwrap(), Local.with_ymd_and_hms(2026, 12, 19, 23, 45, 0).unwrap());
+    }
+
+    #[test]
+    fn codex_try_again_after_date() {
+        let info = detect_limit("You've reached your usage limit. Upgrade your plan or add credits to continue, or try again after Dec 20, 00:08.", now()).unwrap();
+        assert_eq!(info.reset_at.unwrap(), Local.with_ymd_and_hms(2026, 12, 20, 0, 8, 0).unwrap());
     }
 
     #[test]

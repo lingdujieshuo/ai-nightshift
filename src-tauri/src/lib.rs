@@ -1,5 +1,6 @@
 mod agents;
 mod awake;
+mod codex_sessions;
 mod commands;
 mod appcore;
 mod engine;
@@ -133,6 +134,8 @@ pub fn run() {
             commands::make_report_now,
             commands::send_report,
             commands::delete_report,
+            commands::list_codex_sessions,
+            commands::takeover_codex_session,
         ])
         .build(tauri::generate_context!())
         .expect("启动失败")

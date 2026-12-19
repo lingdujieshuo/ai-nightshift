@@ -47,16 +47,30 @@ pub fn build_command(task: &Task, settings: &Settings, resume: bool) -> Result<C
         }
         AgentKind::Codex => {
             program_name = cfg.command.clone();
+            // 参数顺序：exec [全局参数] [resume <会话ID>] <提示词>，额外参数必须放在子命令前
             args.extend(["exec", "--json", "--skip-git-repo-check"].map(String::from));
             match settings.permission_mode {
-                PermissionMode::Safe => args.push("--full-auto".into()),
+                PermissionMode::Safe => args.extend(["--sandbox", "workspace-write"].map(String::from)),
                 PermissionMode::Full => args.push("--dangerously-bypass-approvals-and-sandbox".into()),
             }
             if !model.is_empty() {
                 args.extend(["-m".to_string(), model.to_string()]);
             }
-            args.push("-".into());
-            stdin = if resume { continuation_prompt(&task.prompt) } else { task.prompt.clone() };
+            args.extend(split_args(&cfg.extra_args));
+            match (&task.session_id, resume) {
+                (Some(sid), true) => {
+                    args.extend(["resume".to_string(), sid.clone(), "-".to_string()]);
+                    stdin = CONTINUE_PROMPT.to_string();
+                }
+                (None, true) => {
+                    args.push("-".into());
+                    stdin = continuation_prompt(&task.prompt);
+                }
+                _ => {
+                    args.push("-".into());
+                    stdin = task.prompt.clone();
+                }
+            }
         }
         AgentKind::Gemini => {
             program_name = cfg.command.clone();
@@ -77,7 +91,9 @@ pub fn build_command(task: &Task, settings: &Settings, resume: bool) -> Result<C
             stdin = if resume { continuation_prompt(&task.prompt) } else { task.prompt.clone() };
         }
     }
-    args.extend(split_args(&cfg.extra_args));
+    if task.agent != AgentKind::Codex {
+        args.extend(split_args(&cfg.extra_args));
+    }
     if program_name.trim().is_empty() {
         return Err(format!("{} 的命令为空，请在设置里填写", task.agent.label()));
     }
@@ -374,6 +390,26 @@ mod tests {
         assert_eq!(split_args(r#"aider --yes "--message-file" -"#), vec!["aider", "--yes", "--message-file", "-"]);
         assert_eq!(split_args(r#"a "b c" '' d"#), vec!["a", "b c", "", "d"]);
         assert!(split_args("   ").is_empty());
+    }
+
+    #[test]
+    fn codex_resume_command_shape() {
+        let mut settings = Settings::default();
+        settings.agents.get_mut(&AgentKind::Codex).unwrap().command = std::env::current_exe().unwrap().to_string_lossy().to_string();
+        settings.agents.get_mut(&AgentKind::Codex).unwrap().extra_args = "-c foo=bar".into();
+        let t: Task = serde_json::from_value(serde_json::json!({
+            "id":"x","title":"t","prompt":"p","agent":"codex","status":"queued",
+            "created_at":"2026-12-19T10:00:00+11:00","session_id":"019b-abc","external":true
+        })).unwrap();
+        let spec = build_command(&t, &settings, true).unwrap();
+        assert_eq!(
+            spec.args,
+            vec!["exec","--json","--skip-git-repo-check","--sandbox","workspace-write","-c","foo=bar","resume","019b-abc","-"]
+        );
+        assert_eq!(spec.stdin, CONTINUE_PROMPT);
+        let spec2 = build_command(&t, &settings, false).unwrap();
+        assert_eq!(spec2.args.last().unwrap(), "-");
+        assert_eq!(spec2.stdin, "p");
     }
 
     #[test]

@@ -27,6 +27,23 @@ AI 夜班把这些窗口用起来：
 3. 每个任务在独立的 git 分支里干活，不碰你的工作区
 4. 早上手机收到战报：完成了什么、改了哪些文件、哪些失败了
 
+## ⭐ 接管 Codex 桌面版里跑到一半的任务
+
+在 Codex 桌面版（或命令行、VS Code 插件）里干活，**额度用完停在一半，要等 5 小时才重置？不用管它。**
+
+AI 夜班在托盘里一直盯着 Codex 的会话记录（`%USERPROFILE%\.codex\sessions`），发现有对话因为额度用完中断，就会：
+
+1. **自动接管**：读出精确的额度重置时间，把这个对话排进队列
+2. **到点续跑**：额度一恢复，用 `codex exec resume <会话ID>` 从**原对话**接着做（上下文完整保留）
+3. **再撞额度就再等**：直到任务做完
+4. **完成后推送通知**，回到桌面版打开这个对话就能看到续跑的内容
+
+全程不用点任何按钮（“Codex 会话”页面里的“自动接管”默认开启）。也可以在“Codex 会话”页面里手动点“额度恢复后续跑”。
+
+> 💡 唯一要注意的：续跑时这个对话不能正开在桌面版里（会被占用）。**撞额度后在桌面版里随便切到别的对话，或者直接关掉桌面版**就行。如果忘了，AI 夜班会每 3 分钟自动重试，并推送提醒。
+>
+> 前提：电脑上装了 Codex 命令行（`npm install -g @openai/codex`），它和桌面版共用同一个登录和额度，不需要重新登录。
+
 ## 功能
 
 - **任务队列**：单个添加或批量添加（每行一个任务），支持优先级、置顶、编辑、取消、重试
@@ -85,7 +102,7 @@ gemini --version   # Gemini CLI
 
 | 模式 | Claude Code | Codex CLI | Gemini CLI |
 | --- | --- | --- | --- |
-| 安全（默认） | `--permission-mode acceptEdits` 只能改文件 | `--full-auto` 沙箱内读写 | `--approval-mode auto_edit` |
+| 安全（默认） | `--permission-mode acceptEdits` 只能改文件 | `--sandbox workspace-write` 只能改项目目录 | `--approval-mode auto_edit` |
 | 完全放开 | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--yolo` |
 
 > ⚠️ “完全放开”允许 AI 不经确认执行任意命令。**只在你信任的项目里、配合独立分支使用。**
@@ -156,6 +173,7 @@ ai-nightshift/
 └── src-tauri/src/           Rust 后端
     ├── engine.rs            调度器 + 任务执行
     ├── limits.rs            额度提示识别 / 重置时间解析（含单元测试）
+    ├── codex_sessions.rs    读取 Codex 会话记录，识别额度中断，自动接管
     ├── agents.rs            各 AI 工具的调用方式与输出解析
     ├── worktree.rs          git worktree 隔离
     ├── notify.rs            推送通知

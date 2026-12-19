@@ -61,6 +61,7 @@ $$('.nav').forEach((b) =>
     $$('.nav').forEach((x) => x.classList.toggle('active', x === b));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + b.dataset.view));
     if (b.dataset.view === 'settings') fillSettings();
+    if (b.dataset.view === 'codex') loadCodex();
   })
 );
 
@@ -194,7 +195,7 @@ function taskCard(t) {
   return `<div class="task ${t.status}">
     <div class="task-main">
       <div class="task-top">
-        <span class="badge ${t.agent}">${AGENTS[t.agent]}</span>
+        <span class="badge ${t.agent}">${AGENTS[t.agent]}</span>${t.external ? '<span class="badge ext">接管</span>' : ''}
         <span class="pill ${t.status}">${STATUS[t.status]}</span>
         <span class="task-title" title="${esc(t.prompt)}">${esc(t.title)}</span>
       </div>
@@ -367,6 +368,102 @@ $('#btnClearFinished').addEventListener('click', async () => {
   }
 });
 
+// ---------- Codex 会话 ----------
+let codexData = null;
+async function loadCodex(silent) {
+  try {
+    codexData = await invoke('list_codex_sessions');
+  } catch (e) {
+    if (!silent) toast('读取 Codex 会话失败：' + e);
+    return;
+  }
+  renderCodex();
+}
+
+function renderCodex() {
+  if (!codexData || !snap) return;
+  $('#codexWatch').checked = snap.settings.codex_watch;
+  const limitCount = codexData.sessions.filter((s) => s.status === 'limit' && !s.taken_over).length;
+  const badge = $('#codexBadge');
+  badge.hidden = !limitCount;
+  badge.textContent = limitCount;
+  $('#codexHome').textContent = codexData.found ? `会话记录目录：${codexData.home}` : '';
+  if (!codexData.found || !codexData.sessions.length) {
+    $('#codexList').innerHTML = `<div class="empty"><div class="moon">◎</div><p>${
+      codexData.found
+        ? '最近 7 天没有 Codex 会话。'
+        : `没有找到 Codex 会话记录（${esc(codexData.home)}\\sessions）。<br>用 Codex 桌面版或命令行聊过一次就会出现；目录不在默认位置的话，可以在设置里指定。`
+    }</p></div>`;
+    return;
+  }
+  const order = { limit: 0, active: 1, idle: 2 };
+  const list = [...codexData.sessions].sort((a, b) => (order[a.status] - order[b.status]) || new Date(b.updated_at) - new Date(a.updated_at));
+  $('#codexList').innerHTML = list.map(codexCard).join('');
+  $$('[data-takeover]').forEach((b) => b.addEventListener('click', () => takeover(b.dataset.takeover)));
+  $$('[data-copen]').forEach((b) => b.addEventListener('click', () => call('open_path', { path: b.dataset.copen })));
+  $$('[data-goqueue]').forEach((b) => b.addEventListener('click', () => document.querySelector('[data-view=queue]').click()));
+}
+
+function codexCard(s) {
+  let pill, pillText;
+  if (s.taken_over) { pill = 'taken'; pillText = '已接管'; }
+  else if (s.status === 'limit') { pill = 'limit'; pillText = '额度中断'; }
+  else if (s.status === 'active') { pill = 'active'; pillText = '进行中'; }
+  else { pill = 'idle'; pillText = '空闲'; }
+  const meta = [`<span>最后活动 ${fmtTime(s.updated_at)}</span>`];
+  if (s.cwd) meta.push(`<span>📁 <code>${esc(s.cwd)}</code></span>`);
+  if (s.status === 'limit') {
+    meta.push(s.reset_at
+      ? `<span style="color:var(--amber)">🔋 ${new Date(s.reset_at) > Date.now() ? `额度 ${fmtTime(s.reset_at)} 恢复（${fmtLeft(s.reset_at)}）` : '额度已恢复'}</span>`
+      : `<span style="color:var(--amber)">🔋 额度用完（未知重置时间，会自动探测）</span>`);
+  }
+  let note = '';
+  if (s.status === 'limit' && s.limit_message) note = `<div class="task-note">${esc(s.limit_message)}</div>`;
+  else if (s.last_reply) note = `<div class="task-note">${esc(s.last_reply)}</div>`;
+  const acts = [];
+  if (s.taken_over) acts.push(`<button class="btn small" data-goqueue="1">查看队列</button>`);
+  else if (s.status === 'limit') acts.push(`<button class="btn small primary" data-takeover="${s.id}">额度恢复后续跑</button>`);
+  else if (s.status !== 'active') acts.push(`<button class="btn small" data-takeover="${s.id}">让它继续做</button>`);
+  if (s.cwd) acts.push(`<button class="btn small" data-copen="${esc(s.cwd)}">打开目录</button>`);
+  return `<div class="task">
+    <div class="task-main">
+      <div class="task-top">
+        <span class="badge src">${esc(s.source)}</span>
+        <span class="pill ${pill}">${pillText}</span>
+        <span class="task-title" title="${esc(s.title)}">${esc(s.title)}</span>
+      </div>
+      <div class="task-meta">${meta.join('')}</div>
+      ${note}
+    </div>
+    <div class="task-actions">${acts.join('')}</div>
+  </div>`;
+}
+
+async function takeover(id) {
+  const s = codexData.sessions.find((x) => x.id === id);
+  if (s.status !== 'limit' && !confirm(`让 Codex 继续这个对话？\n「${s.title}」\n\nAI 夜班会发送“请从中断处继续完成任务”。`)) return;
+  const t = await call('takeover_codex_session', { id });
+  toast(t.resume_at ? `已安排：${fmtTime(t.resume_at)} 额度恢复后自动续跑` : '已加入队列，马上开始续跑');
+  await refresh();
+  loadCodex(true);
+}
+
+$('#btnCodexRefresh').addEventListener('click', () => loadCodex());
+$('#codexWatch').addEventListener('change', async (e) => {
+  const s = structuredClone(snap.settings);
+  s.codex_watch = e.target.checked;
+  await call('save_settings', { settings: s });
+  snap.settings = s;
+  toast(e.target.checked ? '已开启自动接管：Codex 额度中断的会话会自动续跑' : '已关闭自动接管');
+});
+listen('codex-takeover', (ev) => {
+  toast(`🌙 已自动接管 Codex 会话：${ev.payload.title}\n${ev.payload.when}`, 6000);
+  loadCodex(true);
+});
+setInterval(() => {
+  if ($('#view-codex').classList.contains('active')) loadCodex(true);
+}, 30000);
+
 // ---------- 战报 ----------
 function renderReports() {
   const list = snap.reports;
@@ -408,6 +505,9 @@ async function fillSettings() {
   $('#s_fallback_wait_minutes').value = s.fallback_wait_minutes;
   $('#s_resume_grace_minutes').value = s.resume_grace_minutes;
   $('#s_custom_command').value = s.custom_command || '';
+  $('#s_codex_watch').checked = s.codex_watch;
+  $('#s_codex_watch_hours').value = s.codex_watch_hours;
+  $('#s_codex_home').value = s.codex_home || '';
   $$('input[name=perm]').forEach((r) => (r.checked = r.value === s.permission_mode));
   const n = s.notify;
   for (const k of ['telegram_token', 'telegram_chat_id', 'bark_url', 'serverchan_key', 'ntfy_url', 'webhook_url']) $('#n_' + k).value = n[k] || '';
@@ -462,6 +562,9 @@ function readSettings() {
   s.fallback_wait_minutes = Math.max(1, parseInt($('#s_fallback_wait_minutes').value) || 30);
   s.resume_grace_minutes = Math.max(0, parseInt($('#s_resume_grace_minutes').value) || 0);
   s.custom_command = $('#s_custom_command').value;
+  s.codex_watch = $('#s_codex_watch').checked;
+  s.codex_watch_hours = Math.max(1, parseInt($('#s_codex_watch_hours').value) || 12);
+  s.codex_home = $('#s_codex_home').value.trim();
   s.agents.custom.enabled = !!s.custom_command.trim();
   s.permission_mode = ($$('input[name=perm]').find((r) => r.checked) || {}).value || 'safe';
   for (const row of $$('.agent-row')) {
@@ -531,4 +634,4 @@ document.addEventListener('keydown', (e) => {
 });
 
 setInterval(() => snap && (renderOverview(), renderTasks()), 30000);
-refresh();
+refresh().then(() => loadCodex(true));

@@ -60,6 +60,8 @@ fn make_task(n: NewTask) -> Result<Task, String> {
         error: None,
         limit_hits: 0,
         changed_files: 0,
+        external: false,
+        busy_hits: 0,
     })
 }
 
@@ -135,6 +137,7 @@ pub fn retry_task(core: C, id: String) {
         if t.status != TaskStatus::Running {
             t.status = TaskStatus::Queued;
             t.failures = 0;
+            t.busy_hits = 0;
             t.finished_at = None;
             t.resume_at = None;
             t.error = None;
@@ -300,4 +303,64 @@ pub async fn send_report(core: C<'_>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn delete_report(core: C, id: String) {
     core.update(|s| s.reports.retain(|r| r.id != id));
+}
+
+#[derive(Serialize)]
+pub struct CodexSessions {
+    home: String,
+    found: bool,
+    sessions: Vec<crate::codex_sessions::CodexSession>,
+}
+
+/// 列出最近 7 天的 Codex 会话（桌面版 / 命令行 / 插件）
+#[tauri::command]
+pub async fn list_codex_sessions(core: C<'_>) -> Result<CodexSessions, String> {
+    let custom = core.read(|s| s.settings.codex_home.clone());
+    let home = crate::codex_sessions::codex_home(&custom);
+    let found = home.join("sessions").is_dir();
+    let h2 = home.clone();
+    let mut sessions = tokio::task::spawn_blocking(move || {
+        crate::codex_sessions::scan(&h2, std::time::Duration::from_secs(7 * 86400), 60)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    core.read(|s| {
+        for sess in sessions.iter_mut() {
+            sess.taken_over = s
+                .tasks
+                .iter()
+                .any(|t| t.session_id.as_deref() == Some(sess.id.as_str()) && !t.status.is_finished());
+        }
+    });
+    Ok(CodexSessions { home: home.to_string_lossy().to_string(), found, sessions })
+}
+
+/// 手动接管一个 Codex 会话：额度没恢复就等到重置时间，恢复了就马上续跑
+#[tauri::command]
+pub async fn takeover_codex_session(core: C<'_>, id: String) -> Result<Task, String> {
+    let custom = core.read(|s| s.settings.codex_home.clone());
+    let home = crate::codex_sessions::codex_home(&custom);
+    let sessions = tokio::task::spawn_blocking(move || {
+        crate::codex_sessions::scan(&home, std::time::Duration::from_secs(30 * 86400), 400)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let sess = sessions.into_iter().find(|s| s.id == id).ok_or("找不到这个会话")?;
+    let now = Local::now();
+    core.update(|s| {
+        if s.tasks.iter().any(|t| t.session_id.as_deref() == Some(id.as_str()) && !t.status.is_finished()) {
+            return Err("这个会话已经在队列里了".to_string());
+        }
+        let task = crate::codex_sessions::takeover_task(&sess, &s.settings, now);
+        if let Some(r) = task.resume_at {
+            let until = s.cooldowns.get(&AgentKind::Codex).map(|c| c.until.max(r)).unwrap_or(r);
+            s.cooldowns.insert(AgentKind::Codex, Cooldown { until, reason: sess.limit_message.clone().unwrap_or_default() });
+        }
+        if let Some(at) = sess.limit_at {
+            s.codex_handled.insert(sess.id.clone(), at.to_rfc3339());
+        }
+        s.running = true;
+        s.tasks.push(task.clone());
+        Ok(task)
+    })
 }

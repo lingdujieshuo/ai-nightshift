@@ -196,3 +196,28 @@ main { flex: 1; overflow-y: auto; padding: 24px 28px 40px; min-width: 0; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #232c42; border-radius: 10px; border: 2px solid var(--bg); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Codex 会话 */
+.nav { position: relative; }
+.nav-badge { margin-left: auto; font-style: normal; font-size: 11px; background: var(--amber); color: #1a1405; border-radius: 999px; padding: 0 7px; font-weight: 700; }
+.auto-card {
+  display: flex; gap: 20px; align-items: center; justify-content: space-between;
+  background: radial-gradient(circle at 100% 0%, rgba(111,214,255,.10), transparent 55%), var(--panel);
+  border: 1px solid var(--line); border-radius: 16px; padding: 18px 22px; margin-bottom: 12px;
+}
+.auto-title { font-size: 16px; font-weight: 650; margin-bottom: 4px; }
+.auto-text .muted { font-size: 13px; }
+.auto-tip { margin-top: 10px; font-size: 12.5px; color: #c4cde0; background: var(--bg2); border-radius: 8px; padding: 8px 10px; }
+.toggle { position: relative; width: 54px; height: 30px; flex-shrink: 0; margin: 0; }
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle span { position: absolute; inset: 0; background: #2a3550; border-radius: 999px; transition: .2s; cursor: pointer; }
+.toggle span::before { content: ""; position: absolute; width: 22px; height: 22px; left: 4px; top: 4px; background: #fff; border-radius: 50%; transition: .2s; }
+.toggle input:checked + span { background: linear-gradient(135deg, #22c55e, #16a34a); }
+.toggle input:checked + span::before { transform: translateX(24px); }
+#codexHome { margin: 4px 2px 10px; }
+.badge.src { color: var(--violet); }
+.badge.ext { color: var(--cyan); }
+.pill.limit { background: rgba(248,193,92,.15); color: var(--amber); }
+.pill.active { background: rgba(111,214,255,.15); color: var(--cyan); }
+.pill.idle { background: rgba(138,150,176,.12); color: var(--muted); }
+.pill.taken { background: rgba(74,222,128,.15); color: var(--green); }

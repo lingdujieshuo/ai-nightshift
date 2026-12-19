@@ -4,7 +4,7 @@ use crate::agents::{self, OutputParser};
 use crate::appcore::{in_window, parse_hm, Core};
 use crate::limits;
 use crate::models::*;
-use crate::{notify, report, worktree};
+use crate::{codex_sessions, notify, report, worktree};
 use chrono::{Duration, Local};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,79 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 static HAD_WORK: AtomicBool = AtomicBool::new(false);
+static LAST_CODEX_SCAN: once_cell::sync::Lazy<std::sync::Mutex<Option<std::time::Instant>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+
+/// 自动接管：盯着 Codex 的会话记录，发现因额度中断的会话就自动排队续跑
+async fn codex_watch(core: &Arc<Core>) {
+    let (enabled, home, hours) =
+        core.read(|s| (s.settings.codex_watch, s.settings.codex_home.clone(), s.settings.codex_watch_hours.max(1)));
+    if !enabled {
+        return;
+    }
+    {
+        let mut last = LAST_CODEX_SCAN.lock().unwrap();
+        if last.map(|l| l.elapsed().as_secs() < 30).unwrap_or(false) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let home = codex_sessions::codex_home(&home);
+    let max_age = std::time::Duration::from_secs((hours as u64 + 1) * 3600);
+    let sessions = tokio::task::spawn_blocking(move || codex_sessions::scan(&home, max_age, 80)).await.unwrap_or_default();
+    if sessions.is_empty() {
+        return;
+    }
+    let now = Local::now();
+    let created: Vec<(String, Option<chrono::DateTime<Local>>)> = core.update_if(|s| {
+        let mut out = Vec::new();
+        for sess in sessions.iter().filter(|x| x.status == "limit") {
+            let Some(at) = sess.limit_at else { continue };
+            if now - at > Duration::hours(hours) {
+                continue;
+            }
+            let key = at.to_rfc3339();
+            if s.codex_handled.get(&sess.id) == Some(&key) {
+                continue;
+            }
+            // 正在处理中的、或者本来就是 AI 夜班自己跑的会话，交给原任务处理
+            let owned = s.tasks.iter().any(|t| {
+                t.session_id.as_deref() == Some(sess.id.as_str()) && (!t.status.is_finished() || !t.external)
+            });
+            s.codex_handled.insert(sess.id.clone(), key);
+            if owned {
+                continue;
+            }
+            let task = codex_sessions::takeover_task(sess, &s.settings, now);
+            if let Some(r) = task.resume_at {
+                let until = s.cooldowns.get(&AgentKind::Codex).map(|c| c.until.max(r)).unwrap_or(r);
+                s.cooldowns.insert(
+                    AgentKind::Codex,
+                    Cooldown { until, reason: sess.limit_message.clone().unwrap_or_else(|| "Codex 额度用完".into()) },
+                );
+            }
+            out.push((task.title.clone(), task.resume_at));
+            s.tasks.push(task);
+        }
+        if s.codex_handled.len() > 500 {
+            let keep: std::collections::HashSet<String> = sessions.iter().map(|x| x.id.clone()).collect();
+            s.codex_handled.retain(|k, _| keep.contains(k));
+        }
+        let changed = !out.is_empty();
+        (out, changed)
+    });
+    if created.is_empty() {
+        return;
+    }
+    let cfg = core.read(|s| s.settings.notify.clone());
+    for (title, when) in created {
+        let when_s = when.map(|w| format!("{} 自动续跑", w.format("%m-%d %H:%M"))).unwrap_or_else(|| "额度已恢复，马上续跑".into());
+        let _ = tauri::Emitter::emit(&core.app, "codex-takeover", serde_json::json!({ "title": title, "when": when_s }));
+        if notify::any_configured(&cfg) {
+            notify::send(&cfg, "🌙 AI 夜班已接管 Codex 会话", &format!("「{}」\n{}", title, when_s)).await;
+        }
+    }
+}
 
 /// 调度主循环
 pub async fn scheduler_loop(core: Arc<Core>) {
@@ -98,6 +171,7 @@ async fn tick(core: &Arc<Core>) {
     }
 
     maybe_daily_report(core);
+    codex_watch(core).await;
 }
 
 fn maybe_daily_report(core: &Arc<Core>) {
@@ -134,6 +208,7 @@ enum Outcome {
     Done,
     Limit(limits::LimitInfo),
     StaleSession,
+    Busy,
     Failed(String),
     Canceled,
 }
@@ -144,7 +219,7 @@ pub async fn run_task(core: Arc<Core>, id: String) {
     else {
         return;
     };
-    let resume = task.attempts > 0;
+    let resume = task.attempts > 0 || task.external;
     let log_path = core.log_path(&id);
     let log = LogWriter::open(core.clone(), id.clone(), log_path);
 
@@ -194,8 +269,8 @@ pub async fn run_task(core: Arc<Core>, id: String) {
         }
     };
     if resume {
-        log.line(if task.session_id.is_some() && task.agent == AgentKind::Claude {
-            "↻ 额度已恢复，接着原会话继续"
+        log.line(if task.session_id.is_some() && matches!(task.agent, AgentKind::Claude | AgentKind::Codex) {
+            "↻ 接着原会话继续"
         } else {
             "↻ 继续执行（让 AI 先检查已有进度）"
         });
@@ -306,8 +381,14 @@ pub async fn run_task(core: Arc<Core>, id: String) {
             Some(info) => Outcome::Limit(info),
             None => Outcome::Done,
         }
-    } else if resume && task.agent == AgentKind::Claude && raw_tail.contains("No conversation found") {
-        Outcome::StaleSession
+    } else if raw_tail.contains("active writer") || raw_tail.contains("already in use") {
+        Outcome::Busy
+    } else if resume && task.session_id.is_some() && is_stale_session(&raw_tail) {
+        if task.external {
+            Outcome::Failed("找不到原会话（可能已被删除或归档），无法续跑".into())
+        } else {
+            Outcome::StaleSession
+        }
     } else if let Some(info) = summary
         .as_deref()
         .and_then(|s| limits::detect_limit(s, now))
@@ -368,6 +449,38 @@ pub async fn run_task(core: Arc<Core>, id: String) {
                 notify::send(&settings.notify, &format!("🔋 {} 额度用完", agent.label()), &body).await;
             }
         }
+        Outcome::Busy => {
+            let wait = 3;
+            log.line(&format!(
+                "⏸ 这个会话正被其他程序打开（通常是 Codex 桌面版正停在这个对话上）。请在桌面版切换到别的对话或关闭桌面版，{} 分钟后自动重试",
+                wait
+            ));
+            let mut give_up = false;
+            core.update_task(&id, |t| {
+                t.busy_hits += 1;
+                if t.busy_hits > 40 {
+                    t.status = TaskStatus::Failed;
+                    t.finished_at = Some(Local::now());
+                    t.error = Some("会话一直被其他程序占用（2 小时），已放弃。关闭 Codex 桌面版里这个对话后点重试".into());
+                    give_up = true;
+                } else {
+                    t.status = TaskStatus::WaitingReset;
+                    t.resume_at = Some(Local::now() + Duration::minutes(wait));
+                    t.error = Some("会话被 Codex 桌面版占用：请在桌面版切到别的对话，稍后自动重试".into());
+                }
+            });
+            if task.busy_hits == 0 && settings.notify.on_limit && notify::any_configured(&settings.notify) {
+                notify::send(
+                    &settings.notify,
+                    "⏸ AI 夜班无法续跑",
+                    &format!("「{}」正被 Codex 桌面版占用。请在桌面版切换到其他对话，AI 夜班会自动重试。", task.title),
+                )
+                .await;
+            }
+            if give_up {
+                notify_task(&core, &id).await;
+            }
+        }
         Outcome::StaleSession => {
             log.line("ℹ 原会话已失效，改为新会话继续");
             core.update_task(&id, |t| {
@@ -417,6 +530,15 @@ async fn notify_task(core: &Arc<Core>, id: &str) {
     }
     let (title, body) = report::task_line(&task);
     notify::send(&cfg, &title, &body).await;
+}
+
+fn is_stale_session(tail: &str) -> bool {
+    let l = tail.to_lowercase();
+    l.contains("no conversation found")
+        || l.contains("no rollout found")
+        || l.contains("session not found")
+        || l.contains("thread not found")
+        || l.contains("no session found")
 }
 
 fn push_tail(buf: &mut String, line: &str) {

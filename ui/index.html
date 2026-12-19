@@ -18,6 +18,7 @@
       </div>
       <nav>
         <button class="nav active" data-view="queue"><span>☰</span>任务队列</button>
+        <button class="nav" data-view="codex"><span>◎</span>Codex 会话<em class="nav-badge" id="codexBadge" hidden></em></button>
         <button class="nav" data-view="reports"><span>✦</span>战报</button>
         <button class="nav" data-view="settings"><span>⚙</span>设置</button>
       </nav>
@@ -55,6 +56,29 @@
           <button class="link" id="btnClearFinished">清除已结束的任务</button>
         </div>
         <div class="tasks" id="tasks"></div>
+      </section>
+
+      <!-- Codex 会话 -->
+      <section class="view" id="view-codex">
+        <div class="page-head">
+          <div>
+            <h1>Codex 会话</h1>
+            <p class="muted">Codex 桌面版、命令行、VS Code 插件里的对话都在这里。额度用完停下的对话，AI 夜班可以到点接着跑。</p>
+          </div>
+          <button class="btn ghost" id="btnCodexRefresh">刷新</button>
+        </div>
+
+        <div class="auto-card">
+          <div class="auto-text">
+            <div class="auto-title">🤖 自动接管额度中断的会话</div>
+            <div class="muted">开启后，只要 Codex 里有对话因为额度用完停下，AI 夜班会自动排队，等额度重置后从原对话接着跑，完成后推送通知。你只管去睡觉。</div>
+            <div class="auto-tip">💡 续跑前请在 Codex 桌面版<b>切换到别的对话</b>（或直接关掉桌面版），否则这个对话被桌面版占着，AI 夜班会每 3 分钟重试一次。</div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="codexWatch" /><span></span></label>
+        </div>
+
+        <div class="muted small" id="codexHome"></div>
+        <div class="tasks" id="codexList"></div>
       </section>
 
       <!-- 战报 -->
@@ -127,6 +151,15 @@
             <label>识别不出重置时间时等待（分钟）<input type="number" min="1" id="s_fallback_wait_minutes" /></label>
             <label>重置后多等（分钟）<input type="number" min="0" id="s_resume_grace_minutes" /></label>
           </div>
+        </div>
+
+        <div class="card">
+          <h2>Codex 会话接管</h2>
+          <label class="row switch-row"><input type="checkbox" id="s_codex_watch" /><span>自动接管 Codex 里因额度中断的会话</span></label>
+          <div class="grid3">
+            <label>只接管最近几小时内中断的<input type="number" min="1" id="s_codex_watch_hours" /></label>
+          </div>
+          <label>Codex 数据目录（留空自动识别 %USERPROFILE%\.codex 或 ~/.codex）<input type="text" id="s_codex_home" /></label>
         </div>
 
         <div class="card">

@@ -27,7 +27,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "deb",
+      "appimage"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "睡觉时让 AI 继续干活",
     "longDescription": "AI 夜班：任务队列 + 额度窗口调度，Claude Code / Codex / Gemini CLI 额度用完自动等重置续跑，早上推送战报。",
@@ -40,7 +46,10 @@
     ],
     "windows": {
       "nsis": {
-        "languages": ["SimpChinese", "English"],
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
         "displayLanguageSelector": false
       }
     }

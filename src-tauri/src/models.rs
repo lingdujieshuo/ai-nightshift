@@ -115,6 +115,12 @@ pub struct Task {
     /// 会话被其他程序（如 Codex 桌面版）占用而推迟的次数
     #[serde(default)]
     pub busy_hits: u32,
+    /// 下次运行改用 fork：复制原对话历史到新会话继续（原对话被桌面版占用时）
+    #[serde(default)]
+    pub fork_next: bool,
+    /// 已经 fork 到新会话
+    #[serde(default)]
+    pub forked: bool,
 }
 
 fn default_max_retries() -> u32 {

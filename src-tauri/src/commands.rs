@@ -62,6 +62,8 @@ fn make_task(n: NewTask) -> Result<Task, String> {
         changed_files: 0,
         external: false,
         busy_hits: 0,
+        fork_next: false,
+        forked: false,
     })
 }
 
@@ -184,6 +186,34 @@ pub fn run_now(core: C) {
     core.update(|s| {
         s.running = true;
         s.run_now = true;
+        // 在等重试（不是在等额度）的任务也马上执行
+        let now = Local::now();
+        for t in s.tasks.iter_mut().filter(|t| t.status == TaskStatus::WaitingReset) {
+            let cooling = s.cooldowns.get(&t.agent).map(|c| c.until > now).unwrap_or(false);
+            if !cooling {
+                t.status = TaskStatus::Queued;
+                t.resume_at = None;
+            }
+        }
+    });
+}
+
+/// 马上执行某个任务（跳过等待；如果在等额度，也一并解除冷却——用户确认额度已恢复）
+#[tauri::command]
+pub fn run_task_now(core: C, id: String) {
+    core.update(|s| {
+        let agent = s.tasks.iter().find(|t| t.id == id).map(|t| t.agent);
+        if let Some(a) = agent {
+            s.cooldowns.remove(&a);
+        }
+        if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id) {
+            if matches!(t.status, TaskStatus::WaitingReset | TaskStatus::Queued) {
+                t.status = TaskStatus::Queued;
+                t.resume_at = None;
+                t.priority = t.priority.max(1000);
+            }
+        }
+        s.running = true;
     });
 }
 

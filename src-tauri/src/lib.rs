@@ -122,6 +122,7 @@ pub fn run() {
             commands::clear_finished,
             commands::set_running,
             commands::run_now,
+            commands::run_task_now,
             commands::clear_cooldown,
             commands::save_settings,
             commands::test_notify,

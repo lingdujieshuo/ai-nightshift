@@ -243,7 +243,15 @@ fn user_text(ty: &str, p: &Value) -> Option<String> {
     if t.is_empty() || t.starts_with('<') || t.starts_with("# AGENTS.md") {
         return None;
     }
-    Some(crate::agents::truncate(t.lines().next().unwrap_or(t), 60))
+    Some(crate::agents::truncate(&clean_markdown(t.lines().next().unwrap_or(t)), 60))
+}
+
+/// [文字](链接) -> 文字，去掉 ** 等标记
+fn clean_markdown(s: &str) -> String {
+    static LINK: once_cell::sync::Lazy<regex::Regex> =
+        once_cell::sync::Lazy::new(|| regex::Regex::new(r"\[([^\]]*)\]\([^)]*\)").unwrap());
+    let s = LINK.replace_all(s, "$1");
+    s.replace("**", "").replace('`', "").trim().to_string()
 }
 
 /// 从 rate_limits 里找“已用满”的窗口的重置时间
@@ -375,6 +383,14 @@ mod tests {
     }
 
     #[test]
+    fn markdown_title() {
+        assert_eq!(
+            clean_markdown("[https://github.com/a/b](https://github.com/a/b) 这个项目做成 **Windows** 版"),
+            "https://github.com/a/b 这个项目做成 Windows 版"
+        );
+    }
+
+    #[test]
     fn id_from_name() {
         let p = Path::new("/x/rollout-2026-12-19T10-00-00-019b2f00-1111-7222-8333-944445555666.jsonl");
         assert_eq!(id_from_filename(p).unwrap(), "019b2f00-1111-7222-8333-944445555666");
@@ -422,5 +438,7 @@ pub fn takeover_task(s: &CodexSession, settings: &crate::models::Settings, now: 
         changed_files: 0,
         external: true,
         busy_hits: 0,
+        fork_next: false,
+        forked: false,
     }
 }

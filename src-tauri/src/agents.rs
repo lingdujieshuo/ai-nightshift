@@ -59,7 +59,8 @@ pub fn build_command(task: &Task, settings: &Settings, resume: bool) -> Result<C
             args.extend(split_args(&cfg.extra_args));
             match (&task.session_id, resume) {
                 (Some(sid), true) => {
-                    args.extend(["resume".to_string(), sid.clone(), "-".to_string()]);
+                    let sub = if task.fork_next { "fork" } else { "resume" };
+                    args.extend([sub.to_string(), sid.clone(), "-".to_string()]);
                     stdin = CONTINUE_PROMPT.to_string();
                 }
                 (None, true) => {
@@ -407,6 +408,10 @@ mod tests {
             vec!["exec","--json","--skip-git-repo-check","--sandbox","workspace-write","-c","foo=bar","resume","019b-abc","-"]
         );
         assert_eq!(spec.stdin, CONTINUE_PROMPT);
+        let mut tf = t.clone();
+        tf.fork_next = true;
+        let specf = build_command(&tf, &settings, true).unwrap();
+        assert_eq!(&specf.args[7..], &["fork", "019b-abc", "-"]);
         let spec2 = build_command(&t, &settings, false).unwrap();
         assert_eq!(spec2.args.last().unwrap(), "-");
         assert_eq!(spec2.stdin, "p");

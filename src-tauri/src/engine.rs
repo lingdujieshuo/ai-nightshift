@@ -268,7 +268,13 @@ pub async fn run_task(core: Arc<Core>, id: String) {
             return;
         }
     };
-    if resume {
+    if task.fork_next {
+        core.update_task(&id, |t| {
+            t.fork_next = false;
+            t.forked = true;
+        });
+        log.line("🔀 原对话被 Codex 桌面版占用，改为复制完整对话历史到新会话继续（上下文不丢）");
+    } else if resume {
         log.line(if task.session_id.is_some() && matches!(task.agent, AgentKind::Claude | AgentKind::Codex) {
             "↻ 接着原会话继续"
         } else {
@@ -448,6 +454,16 @@ pub async fn run_task(core: Arc<Core>, id: String) {
                 let body = format!("任务「{}」暂停，预计 {} 自动续跑。\n{}", task.title, resume_at.format("%m-%d %H:%M"), info.message);
                 notify::send(&settings.notify, &format!("🔋 {} 额度用完", agent.label()), &body).await;
             }
+        }
+        Outcome::Busy if task.agent == AgentKind::Codex && task.session_id.is_some() && !task.forked => {
+            log.line("⏸ 原对话正被 Codex 桌面版占用，马上改用 fork 方式继续");
+            core.update_task(&id, |t| {
+                t.busy_hits += 1;
+                t.fork_next = true;
+                t.status = TaskStatus::Queued;
+                t.resume_at = None;
+                t.error = None;
+            });
         }
         Outcome::Busy => {
             let wait = 3;

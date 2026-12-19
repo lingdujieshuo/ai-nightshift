@@ -105,8 +105,16 @@ function renderOverview() {
       sub = o.run_now ? '立即开跑模式：跑完队列后恢复按时段调度。' : '安心睡觉，额度用完会自动等重置后接着跑。';
     } else if (pending > 0) {
       dot = 'wait';
-      text = o.cooldowns.length ? '等待额度重置' : '准备开始…';
-      sub = o.cooldowns.length ? '额度恢复后会自动续跑。' : '';
+      if (o.cooldowns.length) {
+        text = '等待额度重置';
+        sub = '额度恢复后会自动续跑。';
+      } else if (c.waiting_reset) {
+        text = '等待重试';
+        sub = '有任务在等待自动重试，点任务上的“马上执行”可以立刻开始。';
+      } else {
+        text = '准备开始…';
+        sub = '';
+      }
     } else {
       dot = 'on';
       text = '待命中';
@@ -185,6 +193,7 @@ function taskCard(t) {
 
   const a = (act, label, cls = '') => `<button class="btn small ${cls}" data-act="${act}" data-id="${t.id}">${label}</button>`;
   const acts = [a('log', '日志')];
+  if (t.status === 'waiting_reset') acts.push(a('runnow', '马上执行', 'amber'));
   if (['queued', 'waiting_reset'].includes(t.status)) acts.push(a('bump', '置顶'), a('edit', '编辑'));
   if (['queued', 'running', 'waiting_reset'].includes(t.status)) acts.push(a('cancel', '取消', 'danger'));
   if (['failed', 'canceled', 'done'].includes(t.status)) acts.push(a('retry', t.status === 'done' ? '再跑一次' : '重试'));
@@ -211,6 +220,11 @@ async function onAction(act, id) {
   switch (act) {
     case 'log': return openLog(id);
     case 'bump': await call('bump_task', { id }); break;
+    case 'runnow':
+      if (snap.overview.cooldowns.some((c) => c.agent === t.agent) && !confirm(`${AGENTS[t.agent]} 的额度可能还没恢复，确定马上执行？\n（如果额度没恢复，会再次自动等待）`)) return;
+      await call('run_task_now', { id });
+      toast('马上开始执行');
+      break;
     case 'edit': return openTaskModal(t);
     case 'cancel': if (confirm(`取消任务「${t.title}」？`)) await call('cancel_task', { id }); break;
     case 'retry': await call('retry_task', { id }); toast('已重新加入队列，会接着之前的进度做'); break;
